@@ -22,9 +22,10 @@ COMMANDS:
     backup-db <dest.sqlite>       Consistent copy of the metadata database (server may run)
     restore-db <src.sqlite>       Replace the metadata database (server must be stopped)
     verify                        Re-hash every stored blob and report missing or corrupt ones
-    cleanup                       Run retention, purge and blob garbage collection once
+    cleanup                       Run retention, purge and blob GC once (server must be stopped)
     export <name> <dest.tar>      Export one user's saves in the open format
     check-config                  Validate the configuration and print the effective values
+    healthcheck                   Exit 0 if the local server answers /healthz with 200 (for Docker)
 
 ENVIRONMENT:
     RGS_CONFIG, RGS_BIND, RGS_DATA_DIR, RGS_COOKIE_SECURE
@@ -82,6 +83,7 @@ fn main() -> ExitCode {
             "verify" => verify(cfg).await,
             "cleanup" => cleanup(cfg).await,
             "export" => export(cfg, args.get(1), args.get(2)).await,
+            "healthcheck" => healthcheck(&cfg),
             "check-config" => {
                 println!("{cfg:#?}");
                 Ok(())
@@ -119,6 +121,7 @@ async fn serve(cfg: Config) -> Result<(), String> {
         tracing::warn!("cookie_secure is off: only acceptable for local testing over plain HTTP");
     }
     let bind = cfg.bind.clone();
+    rgs_server::sweep_tmp(&cfg.tmp_path());
     let st = state(cfg)?;
     bootstrap_admin(&st).await?;
     maintenance::spawn_background(st.clone());
@@ -245,6 +248,8 @@ async fn verify(cfg: Config) -> Result<(), String> {
 }
 
 async fn cleanup(cfg: Config) -> Result<(), String> {
+    // Blob garbage collection must not race with uploads of a running server.
+    let _lock = lock_data_dir(&cfg).map_err(|e| format!("{e} (a running server cleans up on its own every cleanup_interval_secs)"))?;
     let st = state(cfg)?;
     let r = maintenance::run_cleanup(&st).await.map_err(|e| e.to_string())?;
     println!("soft-deleted {} versions, purged {}, removed {} blobs", r.soft_deleted, r.purged, r.blobs_removed);
@@ -266,4 +271,26 @@ async fn export(cfg: Config, name: Option<&String>, dest: Option<&String>) -> Re
     rgs_server::export::write_export(&st, uid, &dest).await.map_err(|e| e.to_string())?;
     println!("exported {name} to {}", dest.display());
     Ok(())
+}
+
+/// Minimal HTTP probe of the local server (the container image has no curl).
+fn healthcheck(cfg: &Config) -> Result<(), String> {
+    use std::io::{Read, Write};
+    use std::net::{SocketAddr, TcpStream};
+    let mut addr: SocketAddr = cfg.bind.parse().map_err(|e| format!("bind address {:?}: {e}", cfg.bind))?;
+    if addr.ip().is_unspecified() {
+        addr.set_ip(std::net::Ipv4Addr::LOCALHOST.into());
+    }
+    let timeout = std::time::Duration::from_secs(3);
+    let mut s = TcpStream::connect_timeout(&addr, timeout).map_err(|e| format!("cannot connect to {addr}: {e}"))?;
+    s.set_read_timeout(Some(timeout)).map_err(|e| e.to_string())?;
+    s.write_all(b"GET /healthz HTTP/1.0\r\nHost: localhost\r\n\r\n").map_err(|e| e.to_string())?;
+    let mut buf = [0u8; 64];
+    let n = s.read(&mut buf).map_err(|e| e.to_string())?;
+    let head = String::from_utf8_lossy(&buf[..n]);
+    if head.starts_with("HTTP/1.0 200") || head.starts_with("HTTP/1.1 200") {
+        Ok(())
+    } else {
+        Err(format!("unhealthy: {}", head.lines().next().unwrap_or("")))
+    }
 }

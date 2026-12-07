@@ -1,0 +1,25 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# RetroGameSync server. Start: `docker compose up -d`. See docs/operating.md.
+#
+# The server speaks plain HTTP and expects a TLS-terminating reverse proxy in front of it
+# (Caddy, Traefik, nginx). That is why the port is published on 127.0.0.1 only.
+services:
+  rgs:
+    build: .
+    image: retrogamesync-server:local
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:8080:8080"
+    volumes:
+      # Saves (blobs/), the metadata database, and automatic pre-migration backups.
+      # Back this directory up, ideally to a second place (see docs/operating.md).
+      - ./data:/data
+      # Optional config file (see config.example.toml):
+      # - ./config.toml:/etc/rgs/config.toml:ro
+    environment:
+      # RGS_CONFIG: /etc/rgs/config.toml
+      # First start only: creates the first admin when no user exists. Remove afterwards.
+      RGS_INITIAL_ADMIN_USER: ${RGS_INITIAL_ADMIN_USER:-}
+      RGS_INITIAL_ADMIN_PASSWORD: ${RGS_INITIAL_ADMIN_PASSWORD:-}
+      # Only for testing without TLS on localhost:
+      # RGS_COOKIE_SECURE: "false"

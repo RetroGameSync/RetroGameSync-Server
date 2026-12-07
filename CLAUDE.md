@@ -72,7 +72,7 @@ Browser dashboard -> Server API (overview, restore, launch request, settings)
 
 ## Operating a self-hosted instance
 
-- Provide a **single `docker-compose.yml`** with sane defaults, plus a documented bare-metal path **[ASSUMPTION]**.
+- Provide a **single `docker-compose.yml`** with sane defaults, plus a documented bare-metal path (`docs/operating.md`).
 - **Migrations run automatically and safely** on upgrade. Take a metadata backup first, and refuse to start on a failed migration instead of half-applying it.
 - Ship a health endpoint, structured logs (no secrets) and clear startup errors.
 - Document what the operator is responsible for: updates, TLS, backups of data and metadata DB, disk space. Offer a one-command backup/restore for the metadata DB.
@@ -80,7 +80,10 @@ Browser dashboard -> Server API (overview, restore, launch request, settings)
 
 ## Conventions
 
-- **[ASSUMPTION]** Rust (Cargo workspace), SQLite (default for small instances) or PostgreSQL via migrations, HTTP API described with OpenAPI. Follow the patterns already in the repo and do not introduce a new framework without an ADR in `docs/adr`.
+- Rust (Cargo workspace: `rgs-protocol`, `rgs-server`), `axum`, SQLite via `rusqlite` with SQL migrations in `crates/rgs-server/migrations/` (ADR-0001). PostgreSQL is a later option and needs an ADR. The HTTP API is described in `docs/openapi.yaml`; keep it in sync with `api/mod.rs`. Follow the patterns already in the repo and do not introduce a new framework without an ADR in `docs/adr`.
+- `rgs-protocol` must stay byte-compatible with the client's unit hash (`RetroGameSave-PCSX2`, `rgs-core::manifest`). Never change the canonical form.
+- Never edit a released migration; add a new file and extend `db::MIGRATIONS`.
+- Every dependency goes into `docs/dependencies.md` with its license (AGPL-compatible only).
 - No `unwrap()`/`expect()` on paths that handle user data. Return typed errors. Make failure states explicit.
 - All writes that touch save data are idempotent and journaled where a crash could leave partial state.
 - Config via environment/config file with safe defaults. Secrets never in the repo.
@@ -95,7 +98,7 @@ Browser dashboard -> Server API (overview, restore, launch request, settings)
 - Migration tests: upgrade from every released schema version.
 - Never use real user saves in tests. Use generated fixtures only.
 
-## Commands **[ASSUMPTION: adjust to the repo]**
+## Commands
 
 ```
 cargo fmt --all
@@ -119,6 +122,6 @@ cargo test --workspace
 
 ## Open questions
 
-- Final server stack and database.
-- Default values for retention, limits and device confirmation.
+- ~~Final server stack and database~~: decided in ADR-0001 (Rust, axum, SQLite).
+- Default values for retention (30 versions / 365 days, 30-day grace), limits (none) and device confirmation (90 days, auto-extension off, cap 365 days) are implemented as proposals in `config.rs`; confirm or adjust.
 - Which storage backends get the "supported" label first.

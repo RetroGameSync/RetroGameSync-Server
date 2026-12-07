@@ -1,0 +1,48 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Example configuration. Every value shown is the default; delete what you don't change.
+# Load with `rgs-server --config config.toml serve` or RGS_CONFIG=/path/config.toml.
+
+bind = "127.0.0.1:8080"      # put a TLS reverse proxy in front
+data_dir = "./data"          # metadata.sqlite, blobs/, backups/, tmp/
+
+[security]
+cookie_secure = true         # only set false for plain-HTTP testing on localhost
+session_ttl_hours = 168
+device_token_ttl_secs = 3600
+max_failed_logins = 5
+login_lockout_secs = 900
+
+[devices]
+confirm_interval_days = 90   # 0 = devices never need re-confirmation
+auto_extend_on_activity = false
+auto_extend_cap_days = 365   # hard cap for auto-extension since the last explicit confirmation
+
+[pairing]
+code_ttl_secs = 600
+max_failed_attempts = 5
+lockout_secs = 900
+max_pending = 100
+
+[storage]
+backend = "local"
+# path = "/mnt/rclone/retrogamesync"   # defaults to <data_dir>/blobs; may be a mounted remote
+max_blob_bytes = 67108864              # 64 MiB per file
+
+[retention]                  # generous defaults: nobody loses anything by accident
+keep_last = 30
+keep_days = 365
+soft_delete_grace_days = 30
+cleanup_interval_secs = 3600
+orphan_blob_grace_secs = 86400
+
+[launch]
+request_ttl_secs = 120
+
+# Limits protect the operator's disk. Unset = unlimited. When reached, only new uploads stop.
+[limits]
+# max_bytes = 10737418240
+# max_versions = 10000
+# max_devices = 10
+
+# [limits.per_user.alice]
+# max_bytes = 53687091200

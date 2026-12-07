@@ -36,15 +36,15 @@ pub fn build_state(cfg: Config, clock: Arc<dyn Clock>) -> Result<AppState, Start
     for dir in [cfg.data_dir.clone(), cfg.tmp_path(), cfg.backup_path()] {
         std::fs::create_dir_all(&dir).map_err(|source| StartupError::DataDir { path: dir.clone(), source })?;
     }
-    sweep_tmp(&cfg.tmp_path());
     let db = db::Db::open(&cfg.db_path(), &cfg.backup_path(), clock.now())?;
     let store = storage::local::LocalStore::open(cfg.blob_path()).map_err(StartupError::Storage)?;
     let quota = quota::ConfigQuota(cfg.limits.clone());
     Ok(AppState { cfg: Arc::new(cfg), db, store: Arc::new(store), quota: Arc::new(quota), clock, gc_lock: Arc::new(tokio::sync::RwLock::new(())) })
 }
 
-/// Leftover uploads/exports from a crash are never read; remove them at startup.
-fn sweep_tmp(dir: &std::path::Path) {
+/// Leftover uploads/exports from a crash are never read. Only call this while holding the
+/// data-directory lock (i.e. from `serve`), never from a CLI command that may run next to a server.
+pub fn sweep_tmp(dir: &std::path::Path) {
     if let Ok(rd) = std::fs::read_dir(dir) {
         for e in rd.flatten() {
             if e.path().is_file() {

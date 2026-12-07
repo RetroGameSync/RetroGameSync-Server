@@ -1,0 +1,29 @@
+<!DOCTYPE html>
+<!-- SPDX-License-Identifier: AGPL-3.0-or-later -->
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>RetroGameSync</title>
+  <link rel="stylesheet" href="/style.css">
+  <script src="/i18n.js" defer></script>
+  <script src="/app.js" defer></script>
+</head>
+<body>
+  <header>
+    <h1>RetroGameSync</h1>
+    <nav id="nav" hidden></nav>
+    <div class="header-right">
+      <select id="lang" aria-label="Language">
+        <option value="en">English</option>
+        <option value="de">Deutsch</option>
+      </select>
+      <span id="whoami"></span>
+      <button id="logout" class="secondary" hidden></button>
+    </div>
+  </header>
+  <div id="flash" role="status" aria-live="polite" hidden></div>
+  <main id="main"></main>
+  <footer><a href="https://github.com/RetroGameSync/RetroGameSync-Server">Source code (AGPL-3.0)</a></footer>
+</body>
+</html>
