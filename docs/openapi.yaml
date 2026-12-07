@@ -1,0 +1,427 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+openapi: 3.1.0
+info:
+  title: RetroGameSync Server API
+  version: 0.1.0
+  license:
+    name: AGPL-3.0-or-later
+  description: |
+    Self-hosted save sync API. Wire types: crate `rgs-protocol`. Integration guide:
+    `docs/client-integration.md`.
+
+    Authentication:
+    - **session**: cookie `rgs_session` from `/auth/login`. State-changing requests also need
+      the header `X-CSRF-Token` (value from the login / `/auth/me` response).
+    - **device**: `Authorization: Bearer <token>` from `/device-auth/token`.
+
+    Errors: `{"code": string, "message": string}`. Times are Unix seconds (UTC).
+servers:
+  - url: /api/v1
+components:
+  securitySchemes:
+    session: { type: apiKey, in: cookie, name: rgs_session }
+    device: { type: http, scheme: bearer }
+  parameters:
+    UnitId: { name: unit_id, in: path, required: true, schema: { type: integer } }
+    VersionId: { name: version_id, in: path, required: true, schema: { type: integer } }
+    DeviceId: { name: id, in: path, required: true, schema: { type: string } }
+    Sha256: { name: sha256, in: path, required: true, schema: { $ref: "#/components/schemas/Sha256" } }
+  responses:
+    Error:
+      description: Error
+      content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+  schemas:
+    Error:
+      type: object
+      required: [code, message]
+      properties:
+        code:
+          type: string
+          description: |
+            bad_request, unauthorized, invalid_credentials, forbidden, csrf_failed, not_found,
+            conflict, missing_blobs, upload_limit_reached, locked, too_many_requests,
+            payload_too_large, invalid_code, key_in_use, cannot_delete_head, version_pinned,
+            remote_launch_disabled, device_confirmation_expired, not_in_allowlist, launch_pending,
+            username_taken, cannot_disable_self, internal
+        message: { type: string }
+    Sha256: { type: string, pattern: "^[0-9a-f]{64}$" }
+    Role: { type: string, enum: [admin, member] }
+    UserInfo:
+      type: object
+      properties:
+        id: { type: integer }
+        username: { type: string }
+        role: { $ref: "#/components/schemas/Role" }
+        disabled: { type: boolean }
+        created_at: { type: integer }
+    SessionInfo:
+      type: object
+      properties:
+        user: { $ref: "#/components/schemas/UserInfo" }
+        csrf_token: { type: string }
+    UnitId:
+      type: object
+      required: [adapter, card_id, unit_key]
+      properties:
+        adapter: { type: string, maxLength: 255 }
+        card_id: { type: string, maxLength: 255 }
+        unit_key: { type: string, maxLength: 255 }
+    FileEntry:
+      type: object
+      required: [rel_path, size, sha256]
+      properties:
+        rel_path: { type: string, description: "'/'-separated, no '..', no leading '/', no '\\' or ':'" }
+        size: { type: integer }
+        sha256: { $ref: "#/components/schemas/Sha256" }
+    UnitManifest:
+      type: object
+      required: [files, unit_hash]
+      properties:
+        files: { type: array, maxItems: 4096, items: { $ref: "#/components/schemas/FileEntry" } }
+        unit_hash: { $ref: "#/components/schemas/Sha256" }
+    VersionInfo:
+      type: object
+      properties:
+        id: { type: integer }
+        unit_id: { type: integer }
+        seq: { type: integer }
+        unit_hash: { $ref: "#/components/schemas/Sha256" }
+        size: { type: integer }
+        file_count: { type: integer }
+        created_at: { type: integer }
+        device_id: { type: [string, "null"] }
+        pinned: { type: boolean }
+        deleted_at: { type: [integer, "null"] }
+        conflict_of: { type: [integer, "null"] }
+        conflict_open: { type: boolean }
+        restored_from: { type: [integer, "null"] }
+        note: { type: [string, "null"] }
+    RetentionPolicy:
+      type: object
+      required: [keep_last, keep_days]
+      properties:
+        keep_last: { type: integer, minimum: 0 }
+        keep_days: { type: integer, minimum: 0 }
+    RetentionChange:
+      type: object
+      properties:
+        unit_id: { type: [integer, "null"], description: "null = account default" }
+        policy: { oneOf: [{ $ref: "#/components/schemas/RetentionPolicy" }, { type: "null" }], description: "null = fall back to the next level" }
+    RetentionPreview:
+      type: object
+      properties:
+        versions_to_delete: { type: integer }
+        bytes_freed_estimate: { type: integer }
+        units_affected: { type: integer }
+        version_ids: { type: array, items: { type: integer } }
+    UnitSummary:
+      type: object
+      properties:
+        id: { type: integer }
+        unit: { $ref: "#/components/schemas/UnitId" }
+        kind: { type: string }
+        game_hint: { type: [string, "null"] }
+        display_name: { type: [string, "null"] }
+        head: { oneOf: [{ $ref: "#/components/schemas/VersionInfo" }, { type: "null" }] }
+        version_count: { type: integer }
+        open_conflicts: { type: integer }
+        retention_override: { oneOf: [{ $ref: "#/components/schemas/RetentionPolicy" }, { type: "null" }] }
+    CommitRequest:
+      type: object
+      required: [unit, kind, manifest]
+      properties:
+        unit: { $ref: "#/components/schemas/UnitId" }
+        kind: { type: string, maxLength: 64 }
+        game_hint: { type: [string, "null"] }
+        display_name: { type: [string, "null"] }
+        base_version_id: { type: [integer, "null"] }
+        manifest: { $ref: "#/components/schemas/UnitManifest" }
+        on_conflict: { type: string, enum: [reject, keep_both], default: reject }
+        note: { type: [string, "null"], maxLength: 500 }
+    CommitResponse:
+      type: object
+      properties:
+        outcome: { type: string, enum: [created, unchanged, conflict_stored] }
+        unit_id: { type: integer }
+        version: { $ref: "#/components/schemas/VersionInfo" }
+        head: { $ref: "#/components/schemas/VersionInfo" }
+    DeviceInfo:
+      type: object
+      properties:
+        id: { type: string }
+        name: { type: string }
+        created_at: { type: integer }
+        last_seen_at: { type: [integer, "null"] }
+        confirm_until: { type: [integer, "null"] }
+        confirmation_expired: { type: boolean }
+        confirmation_notice: { type: boolean }
+        remote_launch_enabled: { type: boolean }
+    LaunchableEntry:
+      type: object
+      required: [entry_id, display_name]
+      properties:
+        entry_id: { type: string, maxLength: 200 }
+        display_name: { type: string, maxLength: 200 }
+    LaunchRequestInfo:
+      type: object
+      properties:
+        id: { type: string }
+        device_id: { type: string }
+        entry_id: { type: string }
+        display_name: { type: string }
+        status: { type: string, enum: [pending, delivered, started, failed, refused, expired] }
+        requested_at: { type: integer }
+        expires_at: { type: integer }
+    Usage:
+      type: object
+      properties:
+        stored_bytes: { type: integer }
+        version_count: { type: integer }
+        device_count: { type: integer }
+        max_bytes: { type: [integer, "null"] }
+        max_versions: { type: [integer, "null"] }
+        max_devices: { type: [integer, "null"] }
+        uploads_allowed: { type: boolean }
+        blocked_reason: { type: [string, "null"] }
+    AuditEntry:
+      type: object
+      properties:
+        id: { type: integer }
+        at: { type: integer }
+        user_id: { type: [integer, "null"] }
+        device_id: { type: [string, "null"] }
+        action: { type: string }
+        detail: { type: string }
+
+paths:
+  /auth/login:
+    post:
+      summary: Log in (sets the session cookie)
+      requestBody: { content: { application/json: { schema: { type: object, required: [username, password], properties: { username: { type: string }, password: { type: string } } } } } }
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/SessionInfo" } } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "429": { $ref: "#/components/responses/Error" }
+  /auth/logout:
+    post: { summary: Log out, security: [{ session: [] }], responses: { "204": { description: Logged out } } }
+  /auth/me:
+    get:
+      summary: Current session
+      security: [{ session: [] }]
+      responses: { "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/SessionInfo" } } } } }
+  /auth/password:
+    post:
+      summary: Change own password (signs out other sessions)
+      security: [{ session: [] }]
+      requestBody: { content: { application/json: { schema: { type: object, properties: { current_password: { type: string }, new_password: { type: string, minLength: 10 } } } } } }
+      responses: { "204": { description: Changed }, "401": { $ref: "#/components/responses/Error" } }
+  /admin/users:
+    get:
+      summary: List users (admin)
+      security: [{ session: [] }]
+      responses: { "200": { description: OK, content: { application/json: { schema: { type: array, items: { $ref: "#/components/schemas/UserInfo" } } } } } }
+    post:
+      summary: Create user (admin)
+      security: [{ session: [] }]
+      requestBody: { content: { application/json: { schema: { type: object, properties: { username: { type: string }, password: { type: string }, role: { $ref: "#/components/schemas/Role" } } } } } }
+      responses: { "201": { description: Created, content: { application/json: { schema: { $ref: "#/components/schemas/UserInfo" } } } } }
+  /admin/users/{id}/disabled:
+    post:
+      summary: Disable or enable a user (admin). Saves are not touched.
+      security: [{ session: [] }]
+      parameters: [{ name: id, in: path, required: true, schema: { type: integer } }]
+      requestBody: { content: { application/json: { schema: { type: object, properties: { disabled: { type: boolean } } } } } }
+      responses: { "200": { description: OK } }
+  /admin/audit:
+    get: { summary: Global audit log (admin, newest 500), security: [{ session: [] }], responses: { "200": { description: OK } } }
+  /audit:
+    get:
+      summary: Own audit log (newest 200)
+      security: [{ session: [] }]
+      responses: { "200": { description: OK, content: { application/json: { schema: { type: array, items: { $ref: "#/components/schemas/AuditEntry" } } } } } }
+
+  /pairing/start:
+    post:
+      summary: Device starts pairing (no auth). Show the returned code on the device.
+      requestBody: { content: { application/json: { schema: { type: object, required: [device_name, public_key], properties: { device_name: { type: string, maxLength: 100 }, public_key: { type: string, description: "base64, 32-byte Ed25519 key" } } } } } }
+      responses:
+        "201": { description: Started, content: { application/json: { schema: { type: object, properties: { pairing_id: { type: string }, code: { type: string }, expires_at: { type: integer } } } } } }
+        "409": { $ref: "#/components/responses/Error" }
+        "429": { $ref: "#/components/responses/Error" }
+  /pairing/{pairing_id}:
+    get:
+      summary: Device polls the pairing state
+      parameters: [{ name: pairing_id, in: path, required: true, schema: { type: string } }]
+      responses: { "200": { description: OK, content: { application/json: { schema: { type: object, properties: { state: { type: string, enum: [pending, completed, expired] }, device_id: { type: [string, "null"] } } } } } } }
+  /devices/pair:
+    post:
+      summary: User enters the code shown on the device
+      security: [{ session: [] }]
+      requestBody: { content: { application/json: { schema: { type: object, properties: { code: { type: string } } } } } }
+      responses:
+        "201": { description: Paired, content: { application/json: { schema: { $ref: "#/components/schemas/DeviceInfo" } } } }
+        "409": { $ref: "#/components/responses/Error" }
+        "429": { $ref: "#/components/responses/Error" }
+  /device-auth/challenge:
+    post:
+      summary: Get a nonce to sign (60 s, single use)
+      requestBody: { content: { application/json: { schema: { type: object, properties: { device_id: { type: string } } } } } }
+      responses: { "200": { description: OK, content: { application/json: { schema: { type: object, properties: { nonce: { type: string }, expires_at: { type: integer } } } } } } }
+  /device-auth/token:
+    post:
+      summary: Exchange a signed nonce for an access token
+      description: 'Signature: Ed25519 over "retrogamesync-device-auth-v1\n{device_id}\n{nonce}", base64.'
+      requestBody: { content: { application/json: { schema: { type: object, properties: { device_id: { type: string }, nonce: { type: string }, signature: { type: string } } } } } }
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { type: object, properties: { access_token: { type: string }, expires_at: { type: integer } } } } } }
+        "401": { $ref: "#/components/responses/Error" }
+  /devices:
+    get:
+      summary: List own devices
+      security: [{ session: [] }]
+      responses: { "200": { description: OK, content: { application/json: { schema: { type: array, items: { $ref: "#/components/schemas/DeviceInfo" } } } } } }
+  /devices/{id}:
+    delete: { summary: Revoke a device (immediate), security: [{ session: [] }], parameters: [{ $ref: "#/components/parameters/DeviceId" }], responses: { "204": { description: Revoked } } }
+  /devices/{id}/confirm:
+    post: { summary: '"Yes, this device is still active"', security: [{ session: [] }], parameters: [{ $ref: "#/components/parameters/DeviceId" }], responses: { "200": { description: OK } } }
+  /devices/{id}/launchables:
+    get: { summary: Games the device registered for remote launch, security: [{ session: [] }], parameters: [{ $ref: "#/components/parameters/DeviceId" }], responses: { "200": { description: OK } } }
+  /devices/{id}/launch:
+    post:
+      summary: Request a launch of an allowlisted entry
+      security: [{ session: [] }]
+      parameters: [{ $ref: "#/components/parameters/DeviceId" }]
+      requestBody: { content: { application/json: { schema: { type: object, properties: { entry_id: { type: string } } } } } }
+      responses:
+        "201": { description: Requested, content: { application/json: { schema: { $ref: "#/components/schemas/LaunchRequestInfo" } } } }
+        "409": { $ref: "#/components/responses/Error" }
+  /devices/{id}/remote-launch/disable:
+    post: { summary: Turn remote launch off from the web (turning on is device-only), security: [{ session: [] }], parameters: [{ $ref: "#/components/parameters/DeviceId" }], responses: { "200": { description: OK } } }
+  /launch-requests:
+    get: { summary: Own recent launch requests, security: [{ session: [] }], responses: { "200": { description: OK } } }
+  /device:
+    get: { summary: The calling device, security: [{ device: [] }], responses: { "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/DeviceInfo" } } } } } }
+  /device/settings:
+    put:
+      summary: Device-side settings (only way to turn remote launch on)
+      security: [{ device: [] }]
+      requestBody: { content: { application/json: { schema: { type: object, properties: { remote_launch_enabled: { type: boolean } } } } } }
+      responses: { "200": { description: OK } }
+  /device/launchables:
+    put:
+      summary: Replace the device's published allowlist (max 500)
+      security: [{ device: [] }]
+      requestBody: { content: { application/json: { schema: { type: object, properties: { entries: { type: array, items: { $ref: "#/components/schemas/LaunchableEntry" } } } } } } }
+      responses: { "204": { description: Saved } }
+  /device/launch-requests:
+    get:
+      summary: Device inbox (marks returned requests delivered). Empty while off or unconfirmed.
+      security: [{ device: [] }]
+      responses: { "200": { description: OK, content: { application/json: { schema: { type: array, items: { $ref: "#/components/schemas/LaunchRequestInfo" } } } } } }
+  /device/launch-requests/{id}/result:
+    post:
+      summary: Report the outcome of a delivered request
+      security: [{ device: [] }]
+      parameters: [{ name: id, in: path, required: true, schema: { type: string } }]
+      requestBody: { content: { application/json: { schema: { type: object, properties: { status: { type: string, enum: [started, failed, refused] } } } } } }
+      responses: { "204": { description: Recorded } }
+
+  /blobs/missing:
+    post:
+      summary: Which of these blobs must this account upload?
+      security: [{ session: [] }, { device: [] }]
+      requestBody: { content: { application/json: { schema: { type: object, properties: { hashes: { type: array, maxItems: 10000, items: { $ref: "#/components/schemas/Sha256" } } } } } } }
+      responses: { "200": { description: OK, content: { application/json: { schema: { type: object, properties: { missing: { type: array, items: { $ref: "#/components/schemas/Sha256" } } } } } } } }
+  /blobs/{sha256}:
+    put:
+      summary: Upload a blob (bytes are verified against the hash)
+      security: [{ session: [] }, { device: [] }]
+      parameters: [{ $ref: "#/components/parameters/Sha256" }]
+      requestBody: { content: { application/octet-stream: { schema: { type: string, format: binary } } } }
+      responses:
+        "201": { description: Stored }
+        "200": { description: Already stored for this account }
+        "400": { $ref: "#/components/responses/Error" }
+        "413": { $ref: "#/components/responses/Error" }
+        "507": { $ref: "#/components/responses/Error" }
+    get:
+      summary: Download a blob this account uploaded (hash verified before sending)
+      security: [{ session: [] }, { device: [] }]
+      parameters: [{ $ref: "#/components/parameters/Sha256" }]
+      responses: { "200": { description: Bytes, content: { application/octet-stream: {} } } }
+  /units:
+    get:
+      summary: All units of the account with their heads
+      security: [{ session: [] }, { device: [] }]
+      responses: { "200": { description: OK, content: { application/json: { schema: { type: array, items: { $ref: "#/components/schemas/UnitSummary" } } } } } }
+  /units/commit:
+    post:
+      summary: Commit a unit version (compare-and-swap on the head)
+      security: [{ session: [] }, { device: [] }]
+      requestBody: { content: { application/json: { schema: { $ref: "#/components/schemas/CommitRequest" } } } }
+      responses:
+        "201": { description: Created or stored as conflict, content: { application/json: { schema: { $ref: "#/components/schemas/CommitResponse" } } } }
+        "200": { description: Unchanged (same content as head), content: { application/json: { schema: { $ref: "#/components/schemas/CommitResponse" } } } }
+        "409": { description: "conflict (body has `head`) or missing_blobs" }
+        "507": { $ref: "#/components/responses/Error" }
+  /units/{unit_id}/versions:
+    get:
+      summary: Version history (newest first, includes soft-deleted)
+      security: [{ session: [] }, { device: [] }]
+      parameters: [{ $ref: "#/components/parameters/UnitId" }]
+      responses: { "200": { description: OK, content: { application/json: { schema: { type: array, items: { $ref: "#/components/schemas/VersionInfo" } } } } } }
+  /units/{unit_id}/versions/{version_id}:
+    get:
+      summary: Version with manifest
+      security: [{ session: [] }, { device: [] }]
+      parameters: [{ $ref: "#/components/parameters/UnitId" }, { $ref: "#/components/parameters/VersionId" }]
+      responses: { "200": { description: OK } }
+    delete:
+      summary: Soft-delete a version (not the head, not pinned)
+      security: [{ session: [] }]
+      parameters: [{ $ref: "#/components/parameters/UnitId" }, { $ref: "#/components/parameters/VersionId" }]
+      responses: { "200": { description: OK }, "409": { $ref: "#/components/responses/Error" } }
+  /units/{unit_id}/versions/{version_id}/files/{path}:
+    get:
+      summary: Download one file of a version
+      security: [{ session: [] }, { device: [] }]
+      parameters: [{ $ref: "#/components/parameters/UnitId" }, { $ref: "#/components/parameters/VersionId" }, { name: path, in: path, required: true, schema: { type: string } }]
+      responses: { "200": { description: Bytes } }
+  /units/{unit_id}/versions/{version_id}/pin:
+    post:
+      summary: Pin or unpin (pinned versions are exempt from retention)
+      security: [{ session: [] }, { device: [] }]
+      parameters: [{ $ref: "#/components/parameters/UnitId" }, { $ref: "#/components/parameters/VersionId" }]
+      requestBody: { content: { application/json: { schema: { type: object, properties: { pinned: { type: boolean } } } } } }
+      responses: { "200": { description: OK } }
+  /units/{unit_id}/versions/{version_id}/restore:
+    post:
+      summary: Make this version current by creating a new head with its content
+      security: [{ session: [] }, { device: [] }]
+      parameters: [{ $ref: "#/components/parameters/UnitId" }, { $ref: "#/components/parameters/VersionId" }]
+      responses: { "201": { description: New head, content: { application/json: { schema: { $ref: "#/components/schemas/CommitResponse" } } } } }
+  /units/{unit_id}/versions/{version_id}/undelete:
+    post: { summary: Recover a soft-deleted version, security: [{ session: [] }, { device: [] }], parameters: [{ $ref: "#/components/parameters/UnitId" }, { $ref: "#/components/parameters/VersionId" }], responses: { "200": { description: OK } } }
+  /units/{unit_id}/versions/{version_id}/dismiss-conflict:
+    post: { summary: Keep the current head; the conflict version stays in history, security: [{ session: [] }, { device: [] }], parameters: [{ $ref: "#/components/parameters/UnitId" }, { $ref: "#/components/parameters/VersionId" }], responses: { "200": { description: OK } } }
+  /retention:
+    get: { summary: Effective account retention and grace period, security: [{ session: [] }, { device: [] }], responses: { "200": { description: OK } } }
+  /retention/preview:
+    post:
+      summary: What a retention change would soft-delete (changes nothing)
+      security: [{ session: [] }]
+      requestBody: { content: { application/json: { schema: { $ref: "#/components/schemas/RetentionChange" } } } }
+      responses: { "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/RetentionPreview" } } } } }
+  /retention/apply:
+    post:
+      summary: Save the policy and soft-delete what the preview shows
+      security: [{ session: [] }]
+      requestBody: { content: { application/json: { schema: { $ref: "#/components/schemas/RetentionChange" } } } }
+      responses: { "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/RetentionPreview" } } } } }
+  /usage:
+    get: { summary: Usage and limits, security: [{ session: [] }, { device: [] }], responses: { "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/Usage" } } } } } }
+  /export:
+    get:
+      summary: Full export of the account (tar, see docs/storage-format.md). Works regardless of limits.
+      security: [{ session: [] }, { device: [] }]
+      responses: { "200": { description: tar archive, content: { application/x-tar: {} } } }
