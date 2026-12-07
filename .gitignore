@@ -1,0 +1,13 @@
+/target/
+*.rs.bk
+# Local server data (never commit saves, databases or secrets)
+/data/
+*.sqlite
+*.sqlite-wal
+*.sqlite-shm
+.env
+# Never commit console firmware or game images
+*.iso
+*.chd
+*.cso
+bios/
